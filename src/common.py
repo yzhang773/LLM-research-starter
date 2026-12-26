@@ -17,7 +17,7 @@ def load_config(path=None):
         return yaml.safe_load(stream)
 
 
-def seed_everything(seed=42, threads=1):
+def seed_everything(seed=42, threads=1, deterministic=True):
     import torch
     random.seed(seed)
     np.random.seed(seed)
@@ -25,7 +25,9 @@ def seed_everything(seed=42, threads=1):
     torch.set_num_threads(threads)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-    torch.use_deterministic_algorithms(True)
+    # Strict on CPU. MPS lacks deterministic kernels for some ops: warn instead
+    # of failing; seeds stay pinned and the device is recorded in the outputs.
+    torch.use_deterministic_algorithms(True, warn_only=not deterministic)
 
 
 def project_path(path):
