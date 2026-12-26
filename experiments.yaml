@@ -6,11 +6,14 @@ paths:
 data:
   dataset_id: McAuley-Lab/Amazon-Reviews-2023
   revision: 2b6d039ed471f2ba5fd2acb718bf33b0a7e5598e
-  category: All_Beauty
-  review_config: raw_review_All_Beauty
-  meta_config: raw_meta_All_Beauty
-  review_file: raw/review_categories/All_Beauty.jsonl
-  meta_file: raw_meta_All_Beauty/full-00000-of-00001.parquet
+  # Public Amazon-Reviews-2023 Video_Games (raw 4.6M reviews, 2.7 GB JSONL); read
+  # by streaming pyarrow passes, see data_prep.py. Official 5-core reference
+  # (McAuley Lab benchmark): 94,762 users / 25,612 items / 814,586 ratings.
+  category: Video_Games
+  review_config: raw_review_Video_Games
+  meta_config: raw_meta_Video_Games
+  review_file: raw/review_categories/Video_Games.jsonl
+  meta_file: raw/meta_categories/meta_Video_Games.jsonl
   k_core: 5
   eval_subset_users: 2000
   review_max_chars: 240
@@ -20,20 +23,33 @@ data:
     items: 80
     interactions_per_user: 12
 sasrec:
-  device: cpu
-  num_threads: 1
+  # Upgraded baseline (vs. All_Beauty run: hidden 32, 10 epochs, CPU).
+  # Defaults follow Kang & McAuley (ICDM 2018) for sparse Amazon data
+  # (dropout 0.5, Adam betas 0.9/0.98, lr 1e-3, max_len 50, 2 blocks).
+  device: cpu   # MPS unusable in this session: Metal shader cache write denied (see REPORT)
+  num_threads: 8
   max_seq_len: 50
-  hidden_dim: 32
+  # Round 2 (2026-12-23): CE + hidden 128. Round 1 (BCE, hidden 64, val NDCG@10
+  # 0.0358 @ epoch 93) archived in outputs/archive/sasrec_bce_h64/. Pick by VAL only.
+  loss: ce
+  hidden_dim: 128
   num_heads: 2
   num_blocks: 2
-  dropout: 0.1
-  epochs: 10
+  dropout: 0.5
+  epochs: 200
+  early_stopping_patience: 10
   batch_size: 128
   learning_rate: 0.001
+  adam_betas: [0.9, 0.98]
   weight_decay: 0.0
-  top_k: 50
+  top_k: 100
   eval_k: 10
   heuristic_rating_weight: 0.2
+candidate_gate:
+  # Run src/candidate_audit.py before any LLM job; LLM runs refuse to start if
+  # coverage@k < min_coverage (override needs explicit sign-off).
+  k: 50
+  min_coverage: 0.40
 llm:
   concurrency: 4
   max_retries: 3
@@ -42,162 +58,270 @@ llm:
   temperature: 0.0
   max_completion_tokens: 512
   prompt_overhead_tokens: 256
-  max_budget_usd: 5
-  max_budget_tokens: 5000000
+  max_budget_usd: 5.0
+  max_budget_tokens: 500000
   budget_metric: tokens
   base_url: null
   api_key_env: OPENAI_API_KEY
   mock_prompt_tokens: 400
   mock_completion_tokens: 60
+  # Candidate index output is the default prompt protocol (README Milestone 3).
+  use_index_ranking_default: true
 experiments:
   sasrec:
     kind: sasrec
   heuristic:
     kind: heuristic
     candidate_count: 50
+  # --- API configs kept ONLY for the offline mock smoke/tests. Real runs are
+  # refused by run_experiment.py (local models only in this study). ---
   mini20_0shot:
     kind: llm
     model: gpt-4o-mini-2024-07-18
     input_usd_per_million: 0.15
     output_usd_per_million: 0.6
     candidate_count: 20
+    use_index_ranking: false
     include_review: false
     shots: 0
-  mini50_0shot:
-    kind: llm
-    model: gpt-4o-mini-2024-07-18
-    input_usd_per_million: 0.15
-    output_usd_per_million: 0.6
-    candidate_count: 50
-    include_review: false
-    shots: 0
-  mini20_review_2shot:
-    kind: llm
-    model: gpt-4o-mini-2024-07-18
-    input_usd_per_million: 0.15
-    output_usd_per_million: 0.6
-    candidate_count: 20
-    include_review: true
-    shots: 2
   mini50_review_2shot:
     kind: llm
     model: gpt-4o-mini-2024-07-18
     input_usd_per_million: 0.15
     output_usd_per_million: 0.6
     candidate_count: 50
+    use_index_ranking: false
     include_review: true
     shots: 2
-  mini50_review_0shot:
-    kind: llm
-    model: gpt-4o-mini-2024-07-18
-    input_usd_per_million: 0.15
-    output_usd_per_million: 0.6
-    candidate_count: 50
-    include_review: true
-    shots: 0
-  mini50_2shot:
-    kind: llm
-    model: gpt-4o-mini-2024-07-18
-    input_usd_per_million: 0.15
-    output_usd_per_million: 0.6
-    candidate_count: 50
-    include_review: false
-    shots: 2
-  full50_review_2shot:
-    kind: llm
-    model: gpt-4o-2024-08-06
-    input_usd_per_million: 2.5
-    output_usd_per_million: 10.0
-    candidate_count: 50
-    include_review: true
-    shots: 2
-  llama32_1b_0shot:
-    kind: llm
-    engine: local
-    model: unsloth/Llama-3.2-1B-Instruct
-    device: cpu
-    torch_dtype: bfloat16
-    candidate_count: 20
-    include_review: false
-    shots: 0
-    input_usd_per_million: 0.0
-    output_usd_per_million: 0.0
-  qwen25_15b_0shot:
+  # --- Local open-weights re-rankers on the SAME cohort and Top-50 candidates.
+  # Revisions pinned to HF commits; no API cost, so the token cap is lifted. ---
+  qwen25_15b_top50_index_0shot:   # main experiment
     kind: llm
     engine: local
     model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
     device: cpu
-    torch_dtype: bfloat16
-    candidate_count: 20
-    include_review: false
-    shots: 0
-    input_usd_per_million: 0.0
-    output_usd_per_million: 0.0
-  llama32_1b_index_0shot:
-    kind: llm
-    engine: local
-    model: unsloth/Llama-3.2-1B-Instruct
-    device: cpu
-    torch_dtype: bfloat16
-    candidate_count: 20
+    torch_dtype: float32
+    candidate_count: 50
     use_index_ranking: true
     include_review: false
     shots: 0
+    max_budget_tokens: null
     input_usd_per_million: 0.0
     output_usd_per_million: 0.0
-  llama32_1b_compact_0shot:
-    kind: llm
-    engine: local
-    model: unsloth/Llama-3.2-1B-Instruct
-    device: cpu
-    torch_dtype: bfloat16
-    candidate_count: 20
-    use_index_ranking: true
-    max_history_items: 5
-    include_review: false
-    shots: 0
-    input_usd_per_million: 0.0
-    output_usd_per_million: 0.0
-  qwen25_15b_compact_0shot:
+  qwen25_15b_top50_index_review_0shot:   # + train-only review snippets
     kind: llm
     engine: local
     model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
     device: cpu
-    torch_dtype: bfloat16
-    candidate_count: 20
+    torch_dtype: float32
+    candidate_count: 50
     use_index_ranking: true
-    max_history_items: 5
-    include_review: false
+    include_review: true
     shots: 0
+    max_budget_tokens: null
     input_usd_per_million: 0.0
     output_usd_per_million: 0.0
-  qwen25_7b_compact_0shot:
+  qwen25_15b_top50_index_2shot:   # ablation: 2-shot
+    kind: llm
+    engine: local
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
+    device: cpu
+    torch_dtype: float32
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: false
+    shots: 2
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+  llama32_1b_top50_index_0shot:   # cross-architecture check
+    kind: llm
+    engine: local
+    model: unsloth/Llama-3.2-1B-Instruct
+    revision: 5a8abab4a5d6f164389b1079fb721cfab8d7126c
+    device: cpu
+    torch_dtype: float32
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: false
+    shots: 0
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+  # --- POST-HOC DIAGNOSTICS (added 2026-12-23 after the main results; never replace
+  # them). Each differs from its parent entry in exactly the marked key(s).
+  # Excluded from analyze.py; reported by src/diagnostics.py. ---
+  diag_a_qwen25_15b_top50_index_0shot_shuffled:   # parent: qwen25_15b_top50_index_0shot
+    kind: llm
+    engine: local
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
+    device: cpu
+    torch_dtype: float32
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: false
+    shots: 0
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+    diagnostic: true
+    shuffle_candidates: true          # ONLY change: seed-derived per-user presentation order
+  diag_b_qwen25_15b_top50_index_review_0shot_rp10_n100:   # parent: qwen25_15b_top50_index_review_0shot
+    kind: llm
+    engine: local
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
+    device: cpu
+    torch_dtype: float32
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: true
+    shots: 0
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+    diagnostic: true
+    repetition_penalty: 1.0           # ONLY generation change (main protocol: 1.1)
+    user_subset: {size: 100, seed: 42, prefer_in_window: true}   # 100 seeded users, in-window first
+  # --- GPU follow-ups (added 2026-12-23 21:35; devserver 1x A100, CUDA fp32) ---
+  # Compare ONLY within this GPU set (paired against the GPU anchor), never mixed with the CPU rows.
+  gpu_qwen25_15b_top50_index_0shot:   # anchor: same as main 0-shot, device cuda only (cap 128)
+    kind: llm
+    engine: local
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
+    device: cuda
+    torch_dtype: float32
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: false
+    shots: 0
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+  gpu_qwen25_15b_top50_index_0shot_mnt512:   # anchor + generation cap 512
+    kind: llm
+    engine: local
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
+    device: cuda
+    torch_dtype: float32
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: false
+    shots: 0
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+    max_new_tokens: 512
+  gpu_qwen25_15b_top50_index_2shot_mnt512:
+    kind: llm
+    engine: local
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
+    device: cuda
+    torch_dtype: float32
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: false
+    shots: 2
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+    max_new_tokens: 512
+  gpu_llama32_1b_top50_index_0shot_mnt512:
+    kind: llm
+    engine: local
+    model: unsloth/Llama-3.2-1B-Instruct
+    revision: 5a8abab4a5d6f164389b1079fb721cfab8d7126c
+    device: cuda
+    torch_dtype: float32
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: false
+    shots: 0
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+    max_new_tokens: 512
+  # --- GPU follow-up set 2: POINTWISE scoring (post-hoc, added 2026-12-24 after diagnostic A). ---
+  # Each candidate scored alone: score = logit(Yes) - logit(No); the list position is never shown,
+  # so position copying is impossible. bf16; compare within this set (vs SASRec / each other).
+  gpu_qwen25_7b_top50_pointwise:
     kind: llm
     engine: local
     model: Qwen/Qwen2.5-7B-Instruct
-    device: mps
+    revision: a09a35458c702b33eeacc393d103063234e8bc28
+    device: cuda
     torch_dtype: bfloat16
-    candidate_count: 20
+    candidate_count: 50
     use_index_ranking: true
-    max_history_items: 5
     include_review: false
     shots: 0
+    scoring: pointwise_yes_no
+    score_batch_size: 50
+    max_budget_tokens: null
     input_usd_per_million: 0.0
     output_usd_per_million: 0.0
-  qwen25_3b_compact_0shot:
+  gpu_qwen25_7b_top50_pointwise_nohist:   # control: no user history -> item prior only (not personalised)
     kind: llm
     engine: local
-    model: Qwen/Qwen2.5-3B-Instruct
-    device: cpu
+    model: Qwen/Qwen2.5-7B-Instruct
+    revision: a09a35458c702b33eeacc393d103063234e8bc28
+    device: cuda
     torch_dtype: bfloat16
-    candidate_count: 20
+    candidate_count: 50
     use_index_ranking: true
-    max_history_items: 5
     include_review: false
     shots: 0
+    scoring: pointwise_yes_no
+    pointwise_no_history: true
+    score_batch_size: 50
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+  gpu_qwen25_15b_top50_pointwise:   # model-size comparison with the 7B run
+    kind: llm
+    engine: local
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
+    device: cuda
+    torch_dtype: bfloat16
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: false
+    shots: 0
+    scoring: pointwise_yes_no
+    score_batch_size: 50
+    max_budget_tokens: null
+    input_usd_per_million: 0.0
+    output_usd_per_million: 0.0
+  # --- GPU follow-up set 3 (post-hoc): 7B pointwise on VALIDATION candidates, only to tune a
+  # SASRec+LLM fusion weight; the tuned weight is then applied ONCE to the existing test scores. ---
+  gpu_qwen25_7b_val_pointwise:
+    kind: llm
+    engine: local
+    model: Qwen/Qwen2.5-7B-Instruct
+    revision: a09a35458c702b33eeacc393d103063234e8bc28
+    device: cuda
+    torch_dtype: bfloat16
+    candidate_count: 50
+    use_index_ranking: true
+    include_review: false
+    shots: 0
+    scoring: pointwise_yes_no
+    score_batch_size: 25   # test run OOM'd for 8 long-history users at 50
+    candidates_path: outputs/sasrec_val_top50.jsonl
+    max_budget_tokens: null
     input_usd_per_million: 0.0
     output_usd_per_million: 0.0
 smoke:
+  device: cpu
+  top_k: 50
   epochs: 1
   hidden_dim: 8
   num_heads: 1

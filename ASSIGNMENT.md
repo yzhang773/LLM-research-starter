@@ -49,36 +49,9 @@ This project is structured around reproducible engineering, rigorous scientific 
 - **Task 1.4 — Train SASRec & Analyze Candidate Coverage:**  
   Train the causal SASRec model (`python src/train_sasrec.py`), selecting the checkpoint that maximizes validation NDCG@10. Score the full catalog for all evaluation users, masking seen items, and export Top-50 candidates to `outputs/sasrec_top50.jsonl`.
   - **Deliverable:** Calculate and document the **Target Coverage Ceiling** for Top-20 and Top-50. *(Question: What is the theoretical maximum Recall@10 any downstream re-ranker can achieve?)*
-  evaluated users: 253
-  Top-20 target coverage: 16/253 = 6.32%
-  Top-50 target coverage: 40/253 = 15.81%
-  
 - **Task 1.5 — Baselines Evaluation:**  
   Run `python src/run_experiment.py --exp sasrec` and `--exp heuristic`. Record baseline NDCG@10, Recall@10, and history-length slice metrics (`1–5`, `6–15`, `16+`).
-LLM-research-starter % python src/run_experiment.py --exp sasrec
-| sasrec (real) | 253 | 0.009104 | 0.027668 | 0 tok/q | 0.00% | 0 |
-LLM-research-starter % python src/run_experiment.py --exp heuristic
-| heuristic (real) | 253 | 0.008133 | 0.023715 | 0 tok/q | 0.00% | 0 |
-python src/run_experiment.py --exp qwen25_15b_0shot
-| qwen25_15b_0shot (real) | 253 | 0.010206 | 0.027668 | 2157 tok/q | 92.49% | 0 |
-python src/run_experiment.py --exp llama32_1b_0shot
-| llama32_1b_0shot (real) | 253 | 0.013161 | 0.035573 | 2046 tok/q | 98.81% | 0 |
-python src/run_experiment.py --exp llama32_1b_index_0shot
-| llama32_1b_index_0shot (real) | 253 | 0.009104 | 0.027668 | 1886 tok/q | 3.16% | 0 |
-python src/run_experiment.py --exp llama32_1b_compact_0shot
-| llama32_1b_compact_0shot (real) | 253 | 0.009104 | 0.027668 | 1645 tok/q | 0.00% | 0 |
-python src/run_experiment.py --exp mini20_0shot
-| mini20_0shot (real) | 253 | 0.009067 | 0.019763 | 2715 tok/q | 17.39% | 0 |
-python src/run_experiment.py --exp mini50_0shot
-| mini50_0shot (real) | 253 | 0.013171 | 0.027668 | 3840 tok/q | 31.23% | 0 |
-python src/run_experiment.py --exp mini50_review_0shot
-| mini50_review_0shot (real) | 253 | 0.006234 | 0.015810 | 6442 tok/q | 49.41% | 0 |
-python src/run_experiment.py --exp mini50_2shot
-| mini50_2shot (real) | 253 | 0.011547 | 0.031621 | 4149 tok/q | 82.21% | 0 |
-python src/run_experiment.py --exp mini50_review_2shot
-| mini50_review_2shot (real) | 253 | 0.009528 | 0.023715 | 6693 tok/q | 73.12% | 0 |
-python src/run_experiment.py --exp full50_review_2shot
-| full50_review_2shot (real) | 253 | 0.011053 | 0.027668 | 6468 tok/q | 29.80% | 0 |
+
 ---
 
 ### Milestone 2: Zero-Shot Small LLM Re-Ranking & Reality Check
